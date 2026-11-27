@@ -1,0 +1,62 @@
+name: Refresh price-board catalog
+
+on:
+  schedule:
+    # 12:17 Asia/Seoul year-round.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh-price-board-catalog
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Test annual rollover and failure handling
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Verify the live price list and representative table
+        run: python3 refresh.py
+
+      - name: Commit and push the verified catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- price-boards.json; then
+            exit 0
+          fi
+          git add -- price-boards.json
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'Refresh official price-board links'
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push origin HEAD:refs/heads/main
+
+      - name: Verify the canonical public raw URL against the committed JSON
+        run: |
+          expected="${RUNNER_TEMP}/committed-price-boards.json"
+          git show HEAD:price-boards.json > "$expected"
+          for attempt in {1..45}; do
+            if python3 refresh.py --verify-public "$expected"; then
+              exit 0
+            fi
+            if (( attempt < 45 )); then
+              sleep 8
+            fi
+          done
+          exit 1
