@@ -27,10 +27,10 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Test annual rollover and failure handling
+      - name: Test search parsing, annual rollover, and failure handling
         run: python3 -m unittest discover -s tests -v
 
-      - name: Verify the live price list and representative table
+      - name: Search Naver and verify the official list and a daily table
         run: python3 refresh.py
 
       - name: Commit and push the verified catalog

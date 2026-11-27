@@ -1,4 +1,4 @@
-"""Verify the official price boards before refreshing the public catalog."""
+"""Discover official price boards through web search and verify them before publication."""
 
 import argparse
 from dataclasses import dataclass, field
@@ -10,13 +10,15 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 
 HOME = "https://www.andongff.com/"
 BOARD_PATH = "/bbs/board.php"
+NAVER_SEARCH = "https://search.naver.com/search.naver"
+CITY_DIRECTORY = "https://www.andong.go.kr/agritec/contents.do?mId=0800000000"
 RAW_URL = "https://raw.githubusercontent.com/Junhyuk/andong-cheonggwa-links/main/price-boards.json"
 FIRST_YEAR = 2025
 MAX_PAGE_BYTES = 4 * 1024 * 1024
@@ -90,7 +92,11 @@ class NoRedirects(HTTPRedirectHandler):
 def download(url):
     request = Request(
         url,
-        headers={"User-Agent": "AndongCheonggwaLinks/1.0", "Cache-Control": "no-cache"},
+        headers={
+            "User-Agent": "AndongCheonggwaLinks/1.0",
+            "Accept-Language": "ko-KR,ko;q=0.9",
+            "Cache-Control": "no-cache",
+        },
     )
     try:
         with build_opener(NoRedirects()).open(request, timeout=15) as response:
@@ -155,6 +161,78 @@ def menu_years(source):
     if not years:
         raise CheckError("The official homepage did not provide a recognizable price-board menu")
     return years
+
+
+def result_links(source):
+    for anchor in PageParser(source).root.elements("a"):
+        try:
+            url = urlsplit(urljoin(NAVER_SEARCH, anchor.attrs.get("href") or ""))
+        except ValueError:
+            continue
+        if url.scheme in {"http", "https"}:
+            yield url
+
+
+def search_result_year(url):
+    if url.netloc not in {"andongff.com", "www.andongff.com"} or url.path != BOARD_PATH:
+        return None
+    pairs = parse_qsl(url.query, keep_blank_values=True)
+    args = dict(pairs)
+    if len(args) != len(pairs) or args.keys() - {"bo_table", "wr_id", "page"}:
+        return None
+    # Search often indexes article URLs and later pages. Verify the canonical first page.
+    parsed = board_link(HOME, f"{BOARD_PATH}?{urlencode({'bo_table': args.get('bo_table', '')})}")
+    return parsed[0] if parsed else None
+
+
+def official_home_result(url):
+    return (
+        url.netloc in {"andongff.com", "www.andongff.com"}
+        and url.path in {"", "/"} and not url.query
+    )
+
+
+def discover_boards(current_year, fetch):
+    sources = {}
+    found_home = False
+    found_directory = False
+    queries = ("안동농청과 시세", f"안동청과합자회사 {current_year}년 일일시세표")
+    for query in queries:
+        search_url = f"{NAVER_SEARCH}?{urlencode({'where': 'web', 'query': query})}"
+        try:
+            links = list(result_links(fetch(search_url)))
+        except CheckError as error:
+            print(f"Naver search failed for {query!r}: {error}", flush=True)
+            continue
+        years = {year for link in links if (year := search_result_year(link)) is not None
+                 and year <= current_year}
+        found_home |= any(official_home_result(link) for link in links)
+        found_directory |= any(link._replace(scheme="https", fragment="").geturl() == CITY_DIRECTORY
+                               for link in links)
+        for year in sorted(years, reverse=True):
+            sources.setdefault(year, f"Naver result for {query!r}")
+        print(f"Naver search {query!r}: official boards {sorted(years, reverse=True)}", flush=True)
+
+    if current_year in sources:
+        return sources
+
+    if not found_home and not sources and found_directory:
+        try:
+            found_home = any(official_home_result(link) for link in result_links(fetch(CITY_DIRECTORY)))
+        except CheckError as error:
+            print(f"Andong City directory could not be read: {error}")
+    if not found_home and not sources:
+        raise CheckError("Naver web search did not identify the official Andong Cheonggwa site or a price board")
+
+    # An official result can lead to new annual links before the web index catches up.
+    try:
+        for year in sorted(menu_years(fetch(HOME)), reverse=True):
+            if year <= current_year:
+                sources.setdefault(year, "official menu reached from a Naver result")
+    except CheckError as error:
+        print(f"Could not read the official menu: {error}")
+    sources.setdefault(current_year, "current Seoul year on the official site found by Naver")
+    return sources
 
 
 def post_date(title):
@@ -269,7 +347,11 @@ def read_catalog(target):
 def update_catalog(target, *, now=None, fetch=fetch_html):
     now = now if now is not None else datetime.now(timezone.utc)
     previous = read_catalog(target)
-    years = menu_years(fetch(HOME)) | {now.astimezone(ZoneInfo("Asia/Seoul")).year} | set(map(int, previous))
+    current_year = now.astimezone(ZoneInfo("Asia/Seoul")).year
+    if previous and max(map(int, previous)) > current_year:
+        raise CheckError("The previous catalog is ahead of the current Seoul year")
+    sources = discover_boards(current_year, fetch)
+    years = set(sources) | set(map(int, previous))
     boards = previous.copy()
     latest = None
     for year in sorted(years, reverse=True):
@@ -291,6 +373,8 @@ def update_catalog(target, *, now=None, fetch=fetch_html):
             continue
 
         boards[str(year)] = url
+        source = sources.get(year, "previously verified catalog")
+        print(f"Verified {year} board from {source}: {url}")
         if latest is None:
             latest = year
             print(f"Verified latest board {year} and daily price table dated {published}: {posting}")

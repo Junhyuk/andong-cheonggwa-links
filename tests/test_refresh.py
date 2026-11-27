@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from urllib.parse import urlencode
 
 from refresh import CheckError, update_catalog
 
@@ -10,6 +11,19 @@ HOME = "https://www.andongff.com/"
 BOARD = HOME + "bbs/board.php?bo_table=price_"
 ARCHIVES = {"2025": BOARD + "2025", "2026": BOARD + "2026"}
 MISSING_BOARD = '<title>오류안내 페이지 | 안동청과합자회사</title><p>존재하지 않는 게시판입니다.</p>'
+SEARCH = 'https://search.naver.com/search.naver?'
+
+
+def search_url(query):
+    return SEARCH + urlencode({"where": "web", "query": query})
+
+
+def annual_search(year):
+    return search_url(f"안동청과합자회사 {year}년 일일시세표")
+
+
+def results(*links):
+    return "".join(f'<a href="{link.replace("&", "&amp;")}">웹 검색 결과</a>' for link in links)
 
 
 def menu(*years):
@@ -52,7 +66,7 @@ def post(year, day=4, table_content=None):
 
 def fixture_get(pages):
     def get(url):
-        content = pages[url]
+        content = pages.get(url, CheckError(f"Unexpected request: {url}"))
         if isinstance(content, Exception):
             raise content
         return content
@@ -75,10 +89,12 @@ class CatalogTest(TestCase):
             BOARD + "2025": board(2025),
             BOARD + "2026": board(2026),
             BOARD + "2026&wr_id=1": post(2026),
+            search_url("안동농청과 시세"): results(HOME),
         }
 
     def refresh(self, year=2027):
         instant = datetime(year - 1, 12, 31, 16, tzinfo=timezone.utc)
+        self.pages.setdefault(annual_search(year), results())
         return update_catalog(self.target, now=instant, fetch=fixture_get(self.pages))
 
     def test_missing_2027_uses_verified_2026(self):
@@ -104,12 +120,51 @@ class CatalogTest(TestCase):
         self.pages[BOARD + "2028&wr_id=1"] = post(2028)
         self.assertEqual(self.refresh(2028)["latestYear"], 2028)
 
-    def test_2028_discovered_from_menu_ahead_of_seoul_year(self):
+    def test_future_boards_are_ignored_until_the_seoul_year_changes(self):
         self.pages[HOME] = menu(2028, 2026, 2025)
         self.pages[BOARD + "2028"] = board(2028)
         self.pages[BOARD + "2028&wr_id=1"] = post(2028)
         self.pages[BOARD + "2027"] = MISSING_BOARD
-        self.assertEqual(self.refresh(2027)["latestYear"], 2028)
+        self.assertEqual(self.refresh(2027)["latestYear"], 2026)
+
+    def test_search_finds_board_before_menu_and_catalog(self):
+        self.pages[annual_search(2027)] = results(
+            "http://andongff.com/bbs/board.php?wr_id=3&bo_table=price_2027",
+            BOARD + "2025&page=2",
+        )
+        self.pages[HOME] = CheckError("homepage unavailable")
+        self.pages[BOARD + "2027"] = board(2027)
+        self.pages[BOARD + "2027&wr_id=1"] = post(2027)
+        self.assertEqual(self.refresh()["boards"], {**ARCHIVES, "2027": BOARD + "2027"})
+
+    def test_wrong_market_and_impostors_do_not_enable_publication(self):
+        self.pages[search_url("안동농청과 시세")] = results(
+            "https://www.adnacf.co.kr/bbs/board.php?bo_table=price_2026",
+            "https://www.andongff.com.evil.example/bbs/board.php?bo_table=price_2026",
+            "https://evil.example@www.andongff.com/bbs/board.php?bo_table=price_2026",
+            BOARD + "2026&bo_table=price_2027",
+        )
+        with self.assertRaises(CheckError):
+            self.refresh(2026)
+        self.assertEqual(self.target.read_bytes(), self.previous)
+
+    def test_search_outage_preserves_publication_byte_for_byte(self):
+        self.pages[search_url("안동농청과 시세")] = CheckError("search unavailable")
+        self.pages[annual_search(2026)] = CheckError("search unavailable")
+        with self.assertRaises(CheckError):
+            self.refresh(2026)
+        self.assertEqual(self.target.read_bytes(), self.previous)
+
+    def test_second_query_recovers_from_first_query_failure(self):
+        self.pages[search_url("안동농청과 시세")] = CheckError("search unavailable")
+        self.pages[annual_search(2026)] = results(BOARD + "2026")
+        self.assertEqual(self.refresh(2026)["boards"], ARCHIVES)
+
+    def test_city_directory_result_can_lead_to_official_menu(self):
+        directory = "https://www.andong.go.kr/agritec/contents.do?mId=0800000000"
+        self.pages[search_url("안동농청과 시세")] = results(directory)
+        self.pages[directory] = results("http://www.adnacf.co.kr", "http://www.andongff.com")
+        self.assertEqual(self.refresh(2026)["boards"], ARCHIVES)
 
     def test_current_latest_failure_leaves_previous_catalog_byte_for_byte(self):
         self.pages[BOARD + "2027"] = MISSING_BOARD
