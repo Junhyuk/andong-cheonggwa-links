@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "bundleID": "andongFruit3",
+  "enforcementEnabled": false,
+  "freeAuctionDays": 3,
+  "detailedQuotaEnabled": false,
+  "dailyDetailLimit": 5,
+  "upsellEnabled": true
+}
