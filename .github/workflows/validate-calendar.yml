@@ -5,6 +5,9 @@ on:
     paths:
       - 'auction-closures.json'
       - 'auction_calendar.py'
+      - 'refresh.py'
+      - '.github/workflows/refresh.yml'
+      - 'tests/test_refresh.py'
       - 'tests/test_calendar.py'
       - '.github/workflows/validate-calendar.yml'
 permissions:

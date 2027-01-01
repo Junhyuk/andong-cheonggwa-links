@@ -42,6 +42,6 @@ class CalendarTest(TestCase):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "catalog.json"
             for day in days | sundays:
-                instant = datetime.combine(day, time(12, 17), ZoneInfo("Asia/Seoul"))
+                instant = datetime.combine(day, time(9, 30), ZoneInfo("Asia/Seoul"))
                 self.assertIsNone(update_catalog(target, now=instant, fetch=self.fail))
             self.assertFalse(target.exists())

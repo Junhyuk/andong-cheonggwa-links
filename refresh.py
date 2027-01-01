@@ -2,7 +2,7 @@
 
 import argparse
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from html.parser import HTMLParser
 import json
 import os
@@ -347,14 +347,14 @@ def read_catalog(target):
     return boards
 
 
-def auction_closed(now):
-    day = now.astimezone(ZoneInfo("Asia/Seoul")).date()
-    return day.weekday() == 6 or day in CLOSED_SESSIONS
+def collection_allowed(now):
+    local = now.astimezone(ZoneInfo("Asia/Seoul"))
+    return local.weekday() != 6 and local.date() not in CLOSED_SESSIONS and local.time() >= time(9, 30)
 
 
 def update_catalog(target, *, now=None, fetch=fetch_html):
     now = now if now is not None else datetime.now(timezone.utc)
-    if auction_closed(now):
+    if not collection_allowed(now):
         return None
     previous = read_catalog(target)
     current_year = now.astimezone(ZoneInfo("Asia/Seoul")).year
@@ -419,8 +419,8 @@ def main(*, now=None):
     parser.add_argument("--verify-public", action="store_true", help="compare the canonical raw response to the file")
     args = parser.parse_args()
     now = now or datetime.now(timezone.utc)
-    if auction_closed(now):
-        print("Auction closed in Korea. Skipping search, refresh and public verification.")
+    if not collection_allowed(now):
+        print("Auction closed or before 09:30 KST. Skipping search, refresh and public verification.")
         return
     try:
         if args.verify_public:

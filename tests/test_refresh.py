@@ -95,9 +95,21 @@ class CatalogTest(TestCase):
         }
 
     def refresh(self, year=2027):
-        instant = datetime(year, 1, 3 if year == 2027 else 4, 16, tzinfo=timezone.utc)
+        instant = datetime(year, 1, 4 if year == 2027 else 5, 0, 30, tzinfo=timezone.utc)
         self.pages.setdefault(annual_search(year), results())
         return update_catalog(self.target, now=instant, fetch=fixture_get(self.pages))
+
+    def test_opening_second_for_collection_and_raw_verification(self):
+        early = datetime.fromisoformat("2027-01-04T00:29:59Z")
+        first = datetime.fromisoformat("2027-01-04T00:30:00Z")
+        self.assertIsNone(update_catalog(self.target, now=early, fetch=self.fail))
+        with patch("refresh.download", return_value=self.previous) as download, patch(
+                "sys.argv", ["refresh.py", "--verify-public", str(self.target)]):
+            main(now=early)
+            download.assert_not_called()
+            main(now=first)
+            download.assert_called_once()
+        self.assertEqual(self.target.read_bytes(), self.previous)
 
     def test_closed_kst_no_search_price_or_public_reads(self):
         for stamp in ("2026-12-31T15:00:00Z", "2027-01-02T03:17:00Z",
@@ -114,7 +126,7 @@ class CatalogTest(TestCase):
         self.pages[BOARD + "2027"] = MISSING_BOARD
         self.assertEqual(
             self.refresh(),
-            {"schemaVersion": 1, "checkedAt": "2027-01-03T16:00:00Z", "latestYear": 2026, "boards": ARCHIVES},
+            {"schemaVersion": 1, "checkedAt": "2027-01-04T00:30:00Z", "latestYear": 2026, "boards": ARCHIVES},
         )
 
     def test_2027_is_published_when_2026_archive_fails(self):
