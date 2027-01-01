@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -76,6 +76,7 @@ def fixture_get(pages):
 
 class CatalogTest(TestCase):
     def setUp(self):
+        self.enterContext(patch("refresh.CLOSED_SESSIONS", {date(2027, 1, d) for d in (1, 2, 3)}))
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.target = Path(temporary.name) / "price-boards.json"

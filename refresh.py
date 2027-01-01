@@ -14,6 +14,8 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
+from auction_calendar import load_closures
+
 
 HOME = "https://www.andongff.com/"
 BOARD_PATH = "/bbs/board.php"
@@ -21,8 +23,7 @@ NAVER_SEARCH = "https://search.naver.com/search.naver"
 CITY_DIRECTORY = "https://www.andong.go.kr/agritec/contents.do?mId=0800000000"
 RAW_URL = "https://raw.githubusercontent.com/Junhyuk/andong-cheonggwa-links/main/price-boards.json"
 FIRST_YEAR = 2025
-# https://www.andongff.com/data/editor/2612/c0c9cc8156c97e9d85adb79774280c7d_1797806588_4841.jpg
-CLOSED_SESSIONS = {date(2027, 1, day) for day in (1, 2, 3)}
+CLOSED_SESSIONS = load_closures("andongff.com")
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
 DATE_KOREAN = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
