@@ -111,6 +111,45 @@ class CatalogTest(TestCase):
             download.assert_called_once()
         self.assertEqual(self.target.read_bytes(), self.previous)
 
+    def test_1700_kst_is_exclusive_for_manual_and_delayed_runs(self):
+        last = datetime.fromisoformat("2027-01-04T07:59:59Z")
+        with patch("refresh.download", return_value=self.previous) as download, patch(
+                "sys.argv", ["refresh.py", "--verify-public", str(self.target)]):
+            main(now=last)
+            download.assert_called_once()
+            download.reset_mock()
+            for stamp in ("2027-01-04T08:00:00Z", "2027-01-04T14:59:59Z"):
+                now = datetime.fromisoformat(stamp)
+                self.assertIsNone(update_catalog(self.target, now=now, fetch=self.fail))
+                main(now=now)
+            download.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), self.previous)
+
+    def test_inflight_search_does_not_start_another_request_after_1700(self):
+        last = datetime.fromisoformat("2027-01-04T07:59:59Z")
+        end = datetime.fromisoformat("2027-01-04T08:00:00Z")
+        with patch("refresh.utc_now", return_value=last) as clock, patch(
+                "refresh.build_opener") as opener, patch("sys.argv", ["refresh.py", str(self.target)]):
+            def finish_late(*args):
+                clock.return_value = end
+                return results(HOME).encode()
+            request = opener.return_value.open
+            request.return_value.__enter__.return_value.read.side_effect = finish_late
+            main()
+            request.assert_called_once()
+            self.assertEqual(request.call_args.kwargs["timeout"], 1)
+        self.assertEqual(self.target.read_bytes(), self.previous)
+
+    def test_cutoff_before_catalog_replace_keeps_old_bytes(self):
+        last = datetime.fromisoformat("2027-01-04T07:59:59Z")
+        end = datetime.fromisoformat("2027-01-04T08:00:00Z")
+        self.pages[annual_search(2027)] = results()
+        self.pages[BOARD + "2027"] = MISSING_BOARD
+        with patch("refresh.utc_now", side_effect=[last, end]):
+            self.assertIsNone(update_catalog(self.target, fetch=fixture_get(self.pages)))
+        self.assertEqual(self.target.read_bytes(), self.previous)
+        self.assertEqual(list(self.target.parent.iterdir()), [self.target])
+
     def test_closed_kst_no_search_price_or_public_reads(self):
         for stamp in ("2026-12-31T15:00:00Z", "2027-01-02T03:17:00Z",
                       "2027-01-03T14:59:59Z", "2027-01-10T11:30:00Z"):

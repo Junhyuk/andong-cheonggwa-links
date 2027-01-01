@@ -24,6 +24,8 @@ CITY_DIRECTORY = "https://www.andong.go.kr/agritec/contents.do?mId=0800000000"
 RAW_URL = "https://raw.githubusercontent.com/Junhyuk/andong-cheonggwa-links/main/price-boards.json"
 FIRST_YEAR = 2025
 CLOSED_SESSIONS = load_closures("andongff.com")
+KST = ZoneInfo("Asia/Seoul")
+END_TIME = time(17)
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
 DATE_KOREAN = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
@@ -36,6 +38,20 @@ class CheckError(Exception):
 
 class BoardNotPublished(CheckError):
     pass
+
+
+class CollectionClosed(Exception):
+    """Stop the entire run, including archive fallbacks, when the window ends."""
+
+
+def collection_allowed(now):
+    local = now.astimezone(KST)
+    return (local.weekday() != 6 and local.date() not in CLOSED_SESSIONS
+            and time(9, 30) <= local.time() < END_TIME)
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
 
 
 @dataclass
@@ -102,12 +118,23 @@ def download(url):
         },
     )
     try:
-        with build_opener(NoRedirects()).open(request, timeout=15) as response:
+        opener = build_opener(NoRedirects())
+        # An earlier search or listing request may have crossed the deadline.
+        instant = utc_now()
+        if not collection_allowed(instant):
+            raise CollectionClosed()
+        local = instant.astimezone(KST)
+        remaining = (datetime.combine(local.date(), END_TIME, KST) - local).total_seconds()
+        with opener.open(request, timeout=min(15, remaining)) as response:
             body = response.read(MAX_PAGE_BYTES + 1)
     except HTTPError as error:
         raise CheckError(f"HTTP {error.code} from {url}") from error
     except (URLError, OSError) as error:
+        if not collection_allowed(utc_now()):
+            raise CollectionClosed() from error
         raise CheckError(f"Could not read {url}: {error}") from error
+    if not collection_allowed(utc_now()):
+        raise CollectionClosed()
     if len(body) > MAX_PAGE_BYTES:
         raise CheckError(f"Response too large from {url}")
     return body
@@ -347,17 +374,12 @@ def read_catalog(target):
     return boards
 
 
-def collection_allowed(now):
-    local = now.astimezone(ZoneInfo("Asia/Seoul"))
-    return local.weekday() != 6 and local.date() not in CLOSED_SESSIONS and local.time() >= time(9, 30)
-
-
 def update_catalog(target, *, now=None, fetch=fetch_html):
-    now = now if now is not None else datetime.now(timezone.utc)
-    if not collection_allowed(now):
+    started = now or utc_now()
+    if not collection_allowed(started):
         return None
     previous = read_catalog(target)
-    current_year = now.astimezone(ZoneInfo("Asia/Seoul")).year
+    current_year = started.astimezone(KST).year
     if previous and max(map(int, previous)) > current_year:
         raise CheckError("The previous catalog is ahead of the current Seoul year")
     sources = discover_boards(current_year, fetch)
@@ -394,7 +416,7 @@ def update_catalog(target, *, now=None, fetch=fetch_html):
 
     catalog = {
         "schemaVersion": 1,
-        "checkedAt": now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "checkedAt": started.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "latestYear": latest,
         "boards": dict(sorted(boards.items())),
     }
@@ -405,6 +427,8 @@ def update_catalog(target, *, now=None, fetch=fetch_html):
             json.dump(catalog, output, indent=2)
             output.write("\n")
         os.chmod(temp_name, 0o644)
+        if not collection_allowed(now or utc_now()):
+            return None
         os.replace(temp_name, target)
         temp_name = None
     finally:
@@ -418,9 +442,8 @@ def main(*, now=None):
     parser.add_argument("catalog", type=Path, nargs="?", default=Path("price-boards.json"))
     parser.add_argument("--verify-public", action="store_true", help="compare the canonical raw response to the file")
     args = parser.parse_args()
-    now = now or datetime.now(timezone.utc)
-    if not collection_allowed(now):
-        print("Auction closed or before 09:30 KST. Skipping search, refresh and public verification.")
+    if not collection_allowed(now or utc_now()):
+        print("Auction closed or outside 09:30–17:00 KST. Skipping search, refresh and public verification.")
         return
     try:
         if args.verify_public:
@@ -429,6 +452,8 @@ def main(*, now=None):
             print(f"Verified matching public raw catalog: {RAW_URL}")
         else:
             update_catalog(args.catalog, now=now)
+    except CollectionClosed:
+        print("Collection window ended. Stopping requests and discarding unfinished work.")
     except (CheckError, OSError) as error:
         parser.exit(status=1, message=f"Catalog check failed: {error}\n")
 

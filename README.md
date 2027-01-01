@@ -6,7 +6,7 @@ At 09:30 KST on scheduled auction days, GitHub Actions searches Naver for `ÏïàÎè
 
 The workflow verifies the official first-page listings and a representative daily price table from the newest board before publishing the same JSON format used by the Android app. If search cannot identify the official source or the newest board fails verification, the previous JSON stays published. Previously verified archive links are retained during archive outages.
 
-Manual runs before 09:30 KST skip all network activity. Every Sunday and the [official New Year closure](https://www.andongff.com/data/editor/2612/c0c9cc8156c97e9d85adb79774280c7d_1797806588_4841.jpg) from January 1 through 3, 2027 are closed in Korea. On these dates the runner skips search, site reads and raw verification without changing the catalog or its timestamp.
+The daily schedule remains one run at 09:30 KST. Scheduled, delayed and manual runs can start network requests from 09:30 until 17:00 KST (exclusive). The script checks the time again before each request and discards late results before replacing the catalog. Every Sunday and the [official New Year closure](https://www.andongff.com/data/editor/2612/c0c9cc8156c97e9d85adb79774280c7d_1797806588_4841.jpg) from January 1 through 3, 2027 are closed in Korea. On these dates the runner skips search, site reads and raw verification without changing the catalog or its timestamp.
 
 The workflow can also run from the Actions tab. After publishing, it checks that the anonymous raw URL serves the committed JSON.
 
