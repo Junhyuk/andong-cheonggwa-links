@@ -2,8 +2,8 @@ name: Refresh price-board catalog
 
 on:
   schedule:
-    # 12:17 Asia/Seoul year-round.
-    - cron: '17 3 * * *'
+    # 12:17 Asia/Seoul Monday through Saturday. The script checks announced closures.
+    - cron: '17 3 * * 1-6'
   workflow_dispatch:
 
 permissions: {}

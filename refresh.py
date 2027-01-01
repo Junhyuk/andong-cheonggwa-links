@@ -21,6 +21,8 @@ NAVER_SEARCH = "https://search.naver.com/search.naver"
 CITY_DIRECTORY = "https://www.andong.go.kr/agritec/contents.do?mId=0800000000"
 RAW_URL = "https://raw.githubusercontent.com/Junhyuk/andong-cheonggwa-links/main/price-boards.json"
 FIRST_YEAR = 2025
+# https://www.andongff.com/data/editor/2612/c0c9cc8156c97e9d85adb79774280c7d_1797806588_4841.jpg
+CLOSED_SESSIONS = {date(2027, 1, day) for day in (1, 2, 3)}
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
 DATE_KOREAN = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
@@ -344,8 +346,15 @@ def read_catalog(target):
     return boards
 
 
+def auction_closed(now):
+    day = now.astimezone(ZoneInfo("Asia/Seoul")).date()
+    return day.weekday() == 6 or day in CLOSED_SESSIONS
+
+
 def update_catalog(target, *, now=None, fetch=fetch_html):
     now = now if now is not None else datetime.now(timezone.utc)
+    if auction_closed(now):
+        return None
     previous = read_catalog(target)
     current_year = now.astimezone(ZoneInfo("Asia/Seoul")).year
     if previous and max(map(int, previous)) > current_year:
@@ -403,18 +412,22 @@ def update_catalog(target, *, now=None, fetch=fetch_html):
     return catalog
 
 
-def main():
+def main(*, now=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("catalog", type=Path, nargs="?", default=Path("price-boards.json"))
     parser.add_argument("--verify-public", action="store_true", help="compare the canonical raw response to the file")
     args = parser.parse_args()
+    now = now or datetime.now(timezone.utc)
+    if auction_closed(now):
+        print("Auction closed in Korea. Skipping search, refresh and public verification.")
+        return
     try:
         if args.verify_public:
             if download(RAW_URL) != args.catalog.read_bytes():
                 raise CheckError("Public raw catalog bytes differ from the committed catalog")
             print(f"Verified matching public raw catalog: {RAW_URL}")
         else:
-            update_catalog(args.catalog)
+            update_catalog(args.catalog, now=now)
     except (CheckError, OSError) as error:
         parser.exit(status=1, message=f"Catalog check failed: {error}\n")
 

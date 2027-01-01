@@ -2,9 +2,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 from urllib.parse import urlencode
 
-from refresh import CheckError, update_catalog
+from refresh import CheckError, main, update_catalog
 
 
 HOME = "https://www.andongff.com/"
@@ -93,15 +94,26 @@ class CatalogTest(TestCase):
         }
 
     def refresh(self, year=2027):
-        instant = datetime(year - 1, 12, 31, 16, tzinfo=timezone.utc)
+        instant = datetime(year, 1, 3 if year == 2027 else 4, 16, tzinfo=timezone.utc)
         self.pages.setdefault(annual_search(year), results())
         return update_catalog(self.target, now=instant, fetch=fixture_get(self.pages))
+
+    def test_closed_kst_no_search_price_or_public_reads(self):
+        for stamp in ("2026-12-31T15:00:00Z", "2027-01-02T03:17:00Z",
+                      "2027-01-03T14:59:59Z", "2027-01-10T11:30:00Z"):
+            now = datetime.fromisoformat(stamp)
+            update_catalog(self.target, now=now, fetch=lambda url: self.fail(url))
+            with patch("refresh.download") as download, patch("sys.argv", [
+                    "refresh.py", "--verify-public", str(self.target)]):
+                main(now=now)
+                download.assert_not_called()
+            self.assertEqual(self.target.read_bytes(), self.previous)
 
     def test_missing_2027_uses_verified_2026(self):
         self.pages[BOARD + "2027"] = MISSING_BOARD
         self.assertEqual(
             self.refresh(),
-            {"schemaVersion": 1, "checkedAt": "2026-12-31T16:00:00Z", "latestYear": 2026, "boards": ARCHIVES},
+            {"schemaVersion": 1, "checkedAt": "2027-01-03T16:00:00Z", "latestYear": 2026, "boards": ARCHIVES},
         )
 
     def test_2027_is_published_when_2026_archive_fails(self):
